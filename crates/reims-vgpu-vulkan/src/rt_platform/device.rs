@@ -1949,6 +1949,29 @@ pub(crate) fn shared_options(
             version.as_raw()
         );
     }
+    // NVIDIA's Windows Pascal GRID driver (528.24 GRID and later) corrupts the host heap while
+    // compiling `OpQuantizeToF16` in the macOS Tahoe "render colors [0:65]" fragment shader.
+    // Neutralizing that instruction in emitted modules avoids the crash at the cost of half
+    // rounding precision; `REIMS_VGPU_NO_QUANTIZE_TO_F16=0|1` overrides the rule for an A/B.
+    options.no_quantize_to_f16 = match std::env::var("REIMS_VGPU_NO_QUANTIZE_TO_F16")
+        .ok()
+        .as_deref()
+    {
+        Some("0") => false,
+        Some("1") => true,
+        _ => {
+            cfg!(target_os = "windows")
+                && properties.vendor_id == NVIDIA_VENDOR_ID
+                && properties.driver_version >= 0x8406_0000
+                && name.starts_with("Tesla P")
+        }
+    };
+    if options.no_quantize_to_f16 {
+        log::info!(
+            target: TARGET,
+            "{name}: OpQuantizeToF16 is neutralized in emitted shader modules on this driver"
+        );
+    }
     // SAFETY: the instance listed the device and is alive.
     let names =
         unsafe { raw.enumerate_device_extension_properties(physical.raw()) }.unwrap_or_default();
